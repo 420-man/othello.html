@@ -1,0 +1,1555 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>リバーシ（ログイン/CPU担当/強さ/効果音/時間制限）</title>
+  <style>
+    :root{
+      --bg0:#050608; --bg1:#0b1220;
+      --stroke:rgba(255,255,255,.10);
+      --text:#f3f6ff; --muted:rgba(243,246,255,.65);
+
+      --board:#1e8f3a; --line:#0b2a12; --hint:#ffd54a;
+      --black:#0b0c10; --white:#f7f7fb;
+
+      --accent:#8bd3ff; --good:#71ffb0; --warn:#ffd54a; --bad:#ff6b6b;
+      --shadow: 0 16px 40px rgba(0,0,0,.45);
+      --radius: 18px;
+    }
+
+    *{ box-sizing:border-box; }
+    html,body{ height:100%; }
+    body{
+      margin:0;
+      font-family: system-ui, -apple-system, "Segoe UI", "Meiryo", sans-serif;
+      color:var(--text);
+      background:
+        radial-gradient(1200px 900px at 10% 10%, rgba(139,211,255,.16), transparent 55%),
+        radial-gradient(900px 700px at 80% 20%, rgba(113,255,176,.12), transparent 55%),
+        radial-gradient(1200px 900px at 60% 90%, rgba(255,213,74,.10), transparent 60%),
+        linear-gradient(160deg, var(--bg1), var(--bg0));
+      overflow:hidden;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+    }
+
+    /* subtle moving noise */
+    body::before{
+      content:"";
+      position:fixed; inset:-40px;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.75' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='.28'/%3E%3C/svg%3E");
+      mix-blend-mode: overlay;
+      opacity:.16;
+      pointer-events:none;
+      animation: drift 9s linear infinite;
+    }
+    @keyframes drift{ from{transform:translate3d(0,0,0)} to{transform:translate3d(40px,30px,0)} }
+
+    .app{
+      height:100%;
+      padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+               max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+      display:grid;
+      grid-template-columns: minmax(280px, 420px) 1fr;
+      gap:14px;
+      align-items:stretch;
+      max-width:1500px;
+      margin:0 auto;
+    }
+    @media (max-width: 920px){
+      .app{ grid-template-columns: 1fr; grid-template-rows:auto 1fr; }
+    }
+
+    .panel{
+      background: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.04));
+      border:1px solid var(--stroke);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      overflow:hidden;
+    }
+    .left{ padding:14px; display:flex; flex-direction:column; min-height:0; gap:12px; }
+    .right{ padding:14px; display:flex; flex-direction:column; min-height:0; gap:12px; }
+
+    .titleRow{ display:flex; align-items:center; justify-content:space-between; gap:12px; }
+    h1{ font-size:14px; letter-spacing:.02em; margin:0; opacity:.92; font-weight:800; }
+    .sub{ font-size:12px; color:var(--muted); opacity:.95; }
+
+    .boardWrap{
+      position:relative;
+      flex:1 1 auto;
+      min-height:420px;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+    }
+    canvas{
+      width: min(100%, 980px);
+      height: auto;
+      display:block;
+      margin:0 auto;
+      aspect-ratio: 1 / 1;
+      border-radius: calc(var(--radius) + 6px);
+      background: var(--board);
+      box-shadow: 0 18px 60px rgba(0,0,0,.55);
+      border:1px solid rgba(255,255,255,.10);
+      cursor:pointer;
+      user-select:none;
+      touch-action: none;
+    }
+
+    .hintLegend{
+      display:flex; gap:10px; align-items:center;
+      color:var(--muted); font-size:12px; line-height:1.45;
+      flex-wrap:wrap;
+    }
+    .pill{
+      display:inline-flex; align-items:center; gap:8px;
+      padding:8px 10px; border-radius:999px;
+      background: rgba(0,0,0,.22);
+      border:1px solid rgba(255,255,255,.10);
+      box-shadow: inset 0 0 0 1px rgba(0,0,0,.20);
+      white-space:nowrap;
+    }
+    .dotSmall{
+      width:10px; height:10px; border-radius:50%;
+      background: var(--hint);
+      box-shadow: 0 0 0 3px rgba(255,213,74,.10), 0 0 18px rgba(255,213,74,.35);
+    }
+
+    .grid{ display:grid; grid-template-columns:1fr; gap:10px; min-height:0; }
+    .card{
+      background: linear-gradient(180deg, rgba(0,0,0,.25), rgba(0,0,0,.18));
+      border:1px solid rgba(255,255,255,.10);
+      border-radius:16px;
+      padding:12px;
+    }
+    .topStatus{ display:flex; align-items:center; justify-content:space-between; gap:10px; }
+    .statusText{ font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+    .turnBadge{ display:flex; align-items:center; gap:10px; font-weight:900; letter-spacing:.02em; }
+    .turnDot{ width:12px; height:12px; border-radius:50%; background:#888; border:1px solid rgba(255,255,255,.18); }
+    .turnLabel{ font-size:14px; opacity:.92; }
+
+    .players{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .pCard{
+      position:relative; overflow:hidden;
+      border-radius:16px; padding:12px;
+      border:1px solid rgba(255,255,255,.10);
+      background: linear-gradient(180deg, rgba(0,0,0,.26), rgba(0,0,0,.18));
+      transition: transform .2s ease;
+    }
+    .pCard:active{ transform:scale(.99); }
+
+    .pHead{ display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
+    .pName{ display:flex; align-items:center; gap:8px; font-weight:900; font-size:13px; letter-spacing:.02em; flex-wrap:wrap; }
+    .pDot{ width:10px; height:10px; border-radius:50%; border:1px solid rgba(255,255,255,.20); }
+    .pDot.black{ background: var(--black); }
+    .pDot.white{ background: var(--white); }
+    .pCount{ font-size:20px; font-weight:1000; letter-spacing:.02em; }
+
+    .nameInput{
+      width:100%;
+      background: rgba(255,255,255,.06);
+      border:1px solid rgba(255,255,255,.12);
+      color:var(--text);
+      border-radius:12px;
+      padding:10px 10px;
+      font-weight:800;
+      outline:none;
+    }
+    .nameInput:focus{
+      border-color: rgba(139,211,255,.40);
+      box-shadow: 0 0 0 4px rgba(139,211,255,.10);
+    }
+
+    /* Turn glow */
+    .isTurn{
+      border-color: rgba(139,211,255,.30);
+      box-shadow:
+        0 0 0 1px rgba(139,211,255,.20) inset,
+        0 0 0 4px rgba(139,211,255,.08),
+        0 0 26px rgba(139,211,255,.28);
+      animation: pulseGlow 1.35s ease-in-out infinite;
+    }
+    .isTurn::before{
+      content:"";
+      position:absolute; inset:-2px;
+      background: radial-gradient(420px 200px at 10% 10%, rgba(139,211,255,.22), transparent 60%),
+                  radial-gradient(360px 220px at 80% 30%, rgba(113,255,176,.14), transparent 65%);
+      opacity:.9; pointer-events:none;
+    }
+    @keyframes pulseGlow{ 0%,100%{transform:translate3d(0,0,0)} 50%{transform:translate3d(0,-1px,0)} }
+
+    .btnRow{ display:flex; flex-wrap:wrap; gap:10px; }
+    button{
+      appearance:none;
+      border:1px solid rgba(255,255,255,.14);
+      background: linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,.05));
+      color:var(--text);
+      padding:10px 12px;
+      border-radius:14px;
+      cursor:pointer;
+      font-weight:900;
+      font-size:13px;
+      letter-spacing:.01em;
+      box-shadow: 0 10px 22px rgba(0,0,0,.28);
+      transition: transform .12s ease, filter .2s ease;
+    }
+    button:hover{ filter:brightness(1.05); }
+    button:active{ transform: translateY(1px) scale(.99); }
+    .toggleOn{
+      border-color: rgba(255,213,74,.28);
+      box-shadow: 0 0 0 4px rgba(255,213,74,.10), 0 0 22px rgba(255,213,74,.18);
+    }
+
+    /* timer UI */
+    .timerRow{ display:flex; align-items:center; justify-content:space-between; gap:10px; }
+    .timerLabel{ font-size:12px; color:var(--muted); }
+    .timerValue{ font-weight:1000; letter-spacing:.02em; }
+    .bar{
+      height:10px; border-radius:999px;
+      background: rgba(255,255,255,.08);
+      border:1px solid rgba(255,255,255,.10);
+      overflow:hidden;
+      margin-top:8px;
+    }
+    .bar > i{
+      display:block; height:100%; width:100%;
+      background: linear-gradient(90deg, rgba(113,255,176,.85), rgba(139,211,255,.85));
+      transform-origin:left;
+      transform: scaleX(1);
+      transition: transform .10s linear;
+    }
+    .bar.warn > i{
+      background: linear-gradient(90deg, rgba(255,213,74,.95), rgba(255,107,107,.95));
+    }
+
+    /* overlay modal (end + login) */
+    .overlay{
+      position:fixed; inset:0;
+      display:none; align-items:center; justify-content:center;
+      padding:20px;
+      background: rgba(0,0,0,.40);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      z-index:50;
+    }
+    .overlay.show{ display:flex; }
+
+    .modal{
+      width:min(560px, 92vw);
+      border-radius: 22px;
+      border:1px solid rgba(255,255,255,.14);
+      background: linear-gradient(180deg, rgba(255,255,255,.09), rgba(255,255,255,.05));
+      box-shadow: 0 20px 70px rgba(0,0,0,.60);
+      padding:16px;
+      animation: pop .28s ease-out;
+      position:relative;
+      overflow:hidden;
+    }
+    @keyframes pop{ from{transform:translateY(12px) scale(.98);opacity:0} to{transform:translateY(0) scale(1);opacity:1} }
+    .modal::before{
+      content:"";
+      position:absolute; inset:-2px;
+      background:
+        radial-gradient(420px 260px at 20% 15%, rgba(139,211,255,.22), transparent 60%),
+        radial-gradient(520px 320px at 80% 30%, rgba(113,255,176,.16), transparent 65%),
+        radial-gradient(520px 320px at 50% 100%, rgba(255,213,74,.14), transparent 60%);
+      pointer-events:none;
+      opacity:.95;
+    }
+    .modal h2{
+      margin:0 0 6px;
+      font-size:18px;
+      font-weight:1000;
+      letter-spacing:.02em;
+      position:relative;
+    }
+    .modal p{ margin:0 0 12px; color:var(--muted); position:relative; line-height:1.6; }
+    .modal .modalBtns{ display:flex; gap:10px; flex-wrap:wrap; position:relative; }
+
+    /* login form */
+    .formGrid{
+      display:grid;
+      grid-template-columns: 1fr;
+      gap:10px;
+      position:relative;
+      margin-top:10px;
+    }
+    .row2{
+      display:grid;
+      grid-template-columns: 1fr 1fr;
+      gap:10px;
+    }
+    .label{ font-size:12px; color:var(--muted); margin-bottom:6px; }
+    .field{
+      padding:10px;
+      border-radius:16px;
+      border:1px solid rgba(255,255,255,.12);
+      background: rgba(0,0,0,.18);
+    }
+    .select{
+      width:100%;
+      background: rgba(255,255,255,.06);
+      border:1px solid rgba(255,255,255,.12);
+      color:var(--text);
+      border-radius:12px;
+      padding:10px;
+      font-weight:900;
+      outline:none;
+    }
+    .select:focus{
+      border-color: rgba(139,211,255,.40);
+      box-shadow: 0 0 0 4px rgba(139,211,255,.10);
+    }
+
+    .foot{ color:var(--muted); font-size:12px; line-height:1.55; }
+
+    /* PC向け */
+    @media (min-width: 921px){
+      .app{ grid-template-columns: minmax(520px, 1fr) 420px; gap:16px; }
+      .left,.right{ padding:16px; }
+      h1{ font-size:16px; }
+      .sub{ font-size:13px; }
+      button{ font-size:14px; padding:12px 14px; }
+      .pCount{ font-size:24px; }
+      .nameInput{ padding:12px; font-size:14px; }
+    }
+
+    /* ===== 追加：色チップ＆役割タグ（分かりやすさUP） ===== */
+    .chip{
+      width:10px; height:10px; border-radius:50%;
+      display:inline-block; vertical-align:middle; margin-right:6px;
+      border:1px solid rgba(255,255,255,.25);
+    }
+    .chip.black{ background: var(--black); }
+    .chip.white{ background: var(--white); border-color: rgba(0,0,0,.35); }
+    .chip.off{ background: transparent; border-style: dashed; opacity:.75; }
+
+    .roleTag{
+      font-size:11px;
+      padding:3px 8px;
+      border-radius:999px;
+      border:1px solid rgba(255,255,255,.14);
+      background: rgba(0,0,0,.22);
+      color: var(--muted);
+      font-weight:1000;
+      letter-spacing:.02em;
+    }
+    .roleTag.cpu{
+      color:#ffd54a;
+      border-color: rgba(255,213,74,.25);
+      box-shadow: 0 0 0 4px rgba(255,213,74,.08);
+    }
+    .roleTag.human{
+      color:#8bd3ff;
+      border-color: rgba(139,211,255,.25);
+      box-shadow: 0 0 0 4px rgba(139,211,255,.08);
+    }
+  </style>
+</head>
+
+<body>
+  <div class="app">
+    <!-- Left: Board -->
+    <section class="panel left" aria-label="盤面">
+      <div class="titleRow">
+        <div>
+          <h1>リバーシ（ログイン / CPU担当選択 / 強さ切替 / 効果音 / 時間制限）</h1>
+          <div class="sub">黄色の点＝置ける場所 / 置けない人は自動パス / 時間切れでその手番が負け</div>
+        </div>
+        <div class="pill" title="ヒントの目印">
+          <span class="dotSmall" aria-hidden="true"></span>
+          <span>ヒント</span>
+        </div>
+      </div>
+
+      <div class="boardWrap">
+        <canvas id="cv" width="520" height="520" aria-label="リバーシ盤"></canvas>
+      </div>
+
+      <div class="hintLegend">
+        <span class="pill">📌 手番の枠が光る</span>
+        <span class="pill">✨ 置く→ポップ / 返る→フリップ</span>
+        <span class="pill">⏱️ 時間切れ負け（20/30/60）</span>
+      </div>
+    </section>
+
+    <!-- Right: Info -->
+    <aside class="panel right" aria-label="情報パネル">
+      <div class="grid">
+        <div class="card">
+          <div class="topStatus">
+            <div class="turnBadge">
+              <span class="turnDot" id="turnDot"></span>
+              <span class="turnLabel">手番：<span id="turnText">黒</span></span>
+            </div>
+            <div class="statusText" id="status">スタート画面で設定してください</div>
+          </div>
+        </div>
+
+        <div class="card" aria-label="タイマー">
+          <div class="timerRow">
+            <div class="timerLabel">ターン残り</div>
+            <div class="timerValue"><span id="timerSec">20.0</span>s</div>
+          </div>
+          <div class="bar" id="timerBar"><i></i></div>
+          <div class="statusText" id="timerHint" style="margin-top:8px;">残り5秒で警告音</div>
+        </div>
+
+        <div class="players">
+          <div class="pCard" id="pBlack">
+            <div class="pHead">
+              <div class="pName">
+                <span class="pDot black"></span>
+                <span id="blackLabel">黒の人</span>
+                <span class="roleTag human" id="blackRole">HUMAN</span>
+              </div>
+              <div class="pCount" id="blackCnt">2</div>
+            </div>
+            <input class="nameInput" id="blackName" maxlength="18" value="黒プレイヤー" aria-label="黒プレイヤー名">
+          </div>
+
+          <div class="pCard" id="pWhite">
+            <div class="pHead">
+              <div class="pName">
+                <span class="pDot white"></span>
+                <span id="whiteLabel">白の人</span>
+                <span class="roleTag cpu" id="whiteRole">CPU</span>
+              </div>
+              <div class="pCount" id="whiteCnt">2</div>
+            </div>
+            <input class="nameInput" id="whiteName" maxlength="18" value="白プレイヤー" aria-label="白プレイヤー名">
+          </div>
+        </div>
+
+        <div class="btnRow">
+          <button id="resetBtn">リセット</button>
+          <button id="hintBtn" class="toggleOn">ヒント：ON</button>
+
+          <!-- 重要：CPU担当が分かる表示（OFF/白/黒） -->
+          <button id="cpuBtn" class="toggleOn"><span class="chip white"></span>CPU：白</button>
+          <button id="diffBtn" class="toggleOn">CPU強さ：ふつう</button>
+
+          <!-- 重要：時間制限選択（20/30/60） -->
+          <button id="timeBtn" class="toggleOn">制限時間：20秒</button>
+
+          <!-- 重要：白黒入替（設定をまとめて） -->
+          <button id="swapBtn">白黒入替</button>
+
+          <button id="sfxBtn" class="toggleOn">効果音：ON</button>
+          <button id="loginBtn">スタート画面</button>
+          <button id="fsBtn">全画面</button>
+        </div>
+
+        <div class="foot">
+          ※「オセロ」は商標の場合があるため一般名「リバーシ」表記。<br>
+          1枚HTMLで動作（外部ライブラリ不要）/ CPU担当選択 / 強さ切替 / 効果音 / 時間制限（20/30/60）
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- End modal -->
+  <div class="overlay" id="overlayEnd" role="dialog" aria-modal="true" aria-label="結果">
+    <div class="modal">
+      <h2 id="endTitle">終了</h2>
+      <p id="endDesc">結果</p>
+      <div class="modalBtns">
+        <button id="againBtn">もう一回（リセット）</button>
+        <button id="closeBtn">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Login/Start modal -->
+  <div class="overlay show" id="overlayLogin" role="dialog" aria-modal="true" aria-label="スタート画面">
+    <div class="modal">
+      <h2>ログイン（スタート）</h2>
+      <p>プレイヤー名とルール設定を決めて「ゲーム開始」を押してください。</p>
+
+      <div class="formGrid">
+        <div class="row2">
+          <div class="field">
+            <div class="label">黒プレイヤー名</div>
+            <input class="nameInput" id="loginBlack" maxlength="18" value="黒プレイヤー">
+          </div>
+          <div class="field">
+            <div class="label">白プレイヤー名</div>
+            <input class="nameInput" id="loginWhite" maxlength="18" value="白プレイヤー">
+          </div>
+        </div>
+
+        <div class="row2">
+          <div class="field">
+            <div class="label">CPU担当（どちらがCPU？）</div>
+            <select class="select" id="loginCpuSide">
+              <option value="off">OFF（人 vs 人）</option>
+              <option value="white" selected>白がCPU</option>
+              <option value="black">黒がCPU</option>
+            </select>
+          </div>
+          <div class="field">
+            <div class="label">CPU強さ</div>
+            <select class="select" id="loginDiff">
+              <option value="0">やさしい（ランダム寄り）</option>
+              <option value="1" selected>ふつう（角優先）</option>
+              <option value="2">つよい（ミニマックス）</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="row2">
+          <div class="field">
+            <div class="label">時間制限</div>
+            <select class="select" id="loginTime">
+              <option value="20" selected>20秒（時間切れ負け）</option>
+              <option value="30">30秒（時間切れ負け）</option>
+              <option value="60">60秒（1分・時間切れ負け）</option>
+            </select>
+          </div>
+          <div class="field">
+            <div class="label">先手</div>
+            <select class="select" id="loginFirst">
+              <option value="black" selected>黒が先手</option>
+              <option value="white">白が先手</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="row2">
+          <div class="field">
+            <div class="label">効果音</div>
+            <select class="select" id="loginSfx">
+              <option value="on" selected>ON</option>
+              <option value="off">OFF</option>
+            </select>
+          </div>
+          <div class="field">
+            <div class="label">白黒入替（名前/CPU担当/先手をまとめて）</div>
+            <button id="swapLoginBtn" style="width:100%;">白黒を入れ替える</button>
+          </div>
+        </div>
+
+        <div class="modalBtns" style="margin-top:6px;">
+          <button id="startBtn" class="toggleOn">ゲーム開始</button>
+          <button id="startFsBtn">全画面で開始</button>
+        </div>
+
+        <div class="foot" style="margin-top:8px;">
+          ※ ブラウザ仕様により、効果音は「開始」などユーザー操作後に有効になります。<br>
+          ※ ゲーム中の白黒入替は「入替→リセット」で安全に反映します（混乱防止）。
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const SIZE = 8;
+  const EMPTY = 0, BLACK = 1, WHITE = 2;
+  const DIRS = [
+    [-1,-1],[-1,0],[-1,1],
+    [0,-1],        [0,1],
+    [1,-1],[1,0],[1,1],
+  ];
+
+  // ===== 設定 =====
+  // ここは可変（20/30/60 & CPU担当 OFF/白/黒 & 先手）
+  let timeLimit = 20.0;          // 20 / 30 / 60
+  let cpuSideMode = "white";     // "off" | "white" | "black"
+  let firstSide = BLACK;         // BLACK | WHITE
+
+  const CPU_DELAY_MS = 220;      // CPUの間
+  const ANIM_DUR = 320;          // アニメ長
+
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+
+  const turnText = document.getElementById('turnText');
+  const turnDot  = document.getElementById('turnDot');
+  const statusEl = document.getElementById('status');
+
+  const blackCnt = document.getElementById('blackCnt');
+  const whiteCnt = document.getElementById('whiteCnt');
+
+  const pBlack = document.getElementById('pBlack');
+  const pWhite = document.getElementById('pWhite');
+
+  const blackName = document.getElementById('blackName');
+  const whiteName = document.getElementById('whiteName');
+  const blackLabel = document.getElementById('blackLabel');
+  const whiteLabel = document.getElementById('whiteLabel');
+
+  const blackRole = document.getElementById('blackRole');
+  const whiteRole = document.getElementById('whiteRole');
+
+  const resetBtn = document.getElementById('resetBtn');
+  const hintBtn  = document.getElementById('hintBtn');
+  const cpuBtn   = document.getElementById('cpuBtn');
+  const diffBtn  = document.getElementById('diffBtn');
+  const timeBtn  = document.getElementById('timeBtn');
+  const swapBtn  = document.getElementById('swapBtn');
+  const sfxBtn   = document.getElementById('sfxBtn');
+  const loginBtn = document.getElementById('loginBtn');
+  const fsBtn    = document.getElementById('fsBtn');
+
+  const overlayEnd  = document.getElementById('overlayEnd');
+  const endTitle = document.getElementById('endTitle');
+  const endDesc  = document.getElementById('endDesc');
+  const againBtn = document.getElementById('againBtn');
+  const closeBtn = document.getElementById('closeBtn');
+
+  const overlayLogin = document.getElementById('overlayLogin');
+  const loginBlack = document.getElementById('loginBlack');
+  const loginWhite = document.getElementById('loginWhite');
+  const loginCpuSide = document.getElementById('loginCpuSide');
+  const loginDiff  = document.getElementById('loginDiff');
+  const loginSfx   = document.getElementById('loginSfx');
+  const loginTime  = document.getElementById('loginTime');
+  const loginFirst = document.getElementById('loginFirst');
+  const swapLoginBtn = document.getElementById('swapLoginBtn');
+  const startBtn   = document.getElementById('startBtn');
+  const startFsBtn = document.getElementById('startFsBtn');
+
+  const timerSec = document.getElementById('timerSec');
+  const timerBar = document.getElementById('timerBar');
+  const timerHint= document.getElementById('timerHint');
+
+  let showHint = true;
+  let sfxOn = true;
+  let cpuLevel = 1; // 0:easy 1:normal 2:hard
+
+  let board, turn, gameEnded;
+
+  // animation
+  let anim = null;
+  let rafId = 0;
+
+  // timer
+  let timerId = 0;
+  let turnStart = 0;
+  let remaining = timeLimit;
+  let lastBeepInt = 999;
+
+  // CPU scheduling
+  let cpuTimeoutId = 0;
+
+  // last move highlight
+  let lastMove = null;
+
+  // ===== Utils =====
+  function opp(p){ return p === BLACK ? WHITE : BLACK; }
+  function inside(r,c){ return r>=0 && r<SIZE && c>=0 && c<SIZE; }
+  function easeOutCubic(t){ return 1 - Math.pow(1-t, 3); }
+  function clamp01(x){ return Math.max(0, Math.min(1, x)); }
+  function cssVar(name, fallback){
+    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return v || fallback;
+  }
+
+  function cpuPlayer(){
+    if(cpuSideMode === "off") return 0;
+    return (cpuSideMode === "black") ? BLACK : WHITE;
+  }
+  function isCpuTurn(){
+    const cp = cpuPlayer();
+    return cp && turn === cp;
+  }
+  function isCpuEnabled(){
+    return cpuSideMode !== "off";
+  }
+
+  // ===== Sound (WebAudio) =====
+  let AC = null;
+  function ensureAudio(){
+    if(!AC){
+      AC = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if(AC.state === "suspended") AC.resume().catch(()=>{});
+  }
+  function tone(freq, dur=0.08, type="sine", gain=0.06){
+    if(!sfxOn) return;
+    try{
+      ensureAudio();
+      const t0 = AC.currentTime;
+      const osc = AC.createOscillator();
+      const g = AC.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t0);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(gain, t0 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      osc.connect(g).connect(AC.destination);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.02);
+    }catch(e){}
+  }
+  const SFX = {
+    place(){ tone(520,0.06,"triangle",0.08); tone(760,0.05,"sine",0.04); },
+    flip(){  tone(320,0.05,"square",0.045); },
+    pass(){  tone(180,0.10,"sine",0.06); },
+    tick(){  tone(880,0.03,"sine",0.04); },
+    lose(){  tone(220,0.12,"sawtooth",0.08); tone(140,0.16,"sawtooth",0.07); },
+    win(){   tone(660,0.10,"triangle",0.08); tone(880,0.10,"triangle",0.07); tone(1100,0.12,"triangle",0.06); },
+    end(){   tone(440,0.12,"triangle",0.07); tone(554,0.12,"triangle",0.06); tone(660,0.12,"triangle",0.05); }
+  };
+
+  // ===== UI sync =====
+  function diffLabel(){
+    return cpuLevel===0 ? "やさしい" : cpuLevel===1 ? "ふつう" : "つよい";
+  }
+  function syncDiffButton(){
+    diffBtn.textContent = `CPU強さ：${diffLabel()}`;
+  }
+  function syncCpuButton(){
+    // ボタン表示（OFF/白/黒）
+    if(cpuSideMode === "off"){
+      cpuBtn.innerHTML = `<span class="chip off"></span>CPU：OFF`;
+      cpuBtn.classList.remove('toggleOn');
+    }else if(cpuSideMode === "black"){
+      cpuBtn.innerHTML = `<span class="chip black"></span>CPU：黒`;
+      cpuBtn.classList.add('toggleOn');
+    }else{
+      cpuBtn.innerHTML = `<span class="chip white"></span>CPU：白`;
+      cpuBtn.classList.add('toggleOn');
+    }
+  }
+  function syncTimeButton(){
+    const t = timeLimit|0;
+    timeBtn.textContent = `制限時間：${t===60 ? "1分" : (t+"秒")}`;
+    timeBtn.classList.add('toggleOn');
+  }
+  function syncRoles(){
+    const cp = cpuPlayer();
+    const bIsCpu = (cp === BLACK);
+    const wIsCpu = (cp === WHITE);
+
+    blackRole.textContent = bIsCpu ? "CPU" : "HUMAN";
+    whiteRole.textContent = wIsCpu ? "CPU" : "HUMAN";
+    blackRole.className = "roleTag " + (bIsCpu ? "cpu" : "human");
+    whiteRole.className = "roleTag " + (wIsCpu ? "cpu" : "human");
+  }
+
+  // ===== Core rules =====
+  function updatePlayerLabels(){
+    blackLabel.textContent = (blackName.value.trim() || "黒の人");
+    whiteLabel.textContent = (whiteName.value.trim() || "白の人");
+  }
+
+  function flipsForMoveOn(bd, r,c,p){
+    if(!inside(r,c) || bd[r][c] !== EMPTY) return [];
+    const o = opp(p);
+    const flips = [];
+    for(const [dr,dc] of DIRS){
+      let rr=r+dr, cc=c+dc;
+      const line=[];
+      while(inside(rr,cc) && bd[rr][cc] === o){
+        line.push([rr,cc]);
+        rr+=dr; cc+=dc;
+      }
+      if(line.length && inside(rr,cc) && bd[rr][cc] === p){
+        flips.push(...line);
+      }
+    }
+    return flips;
+  }
+
+  function validMovesOn(bd, p){
+    const m = new Map();
+    for(let r=0;r<SIZE;r++){
+      for(let c=0;c<SIZE;c++){
+        const flips = flipsForMoveOn(bd, r,c,p);
+        if(flips.length) m.set(r+','+c, flips);
+      }
+    }
+    return m;
+  }
+  function validMoves(p){ return validMovesOn(board, p); }
+
+  function countOn(bd){
+    let b=0,w=0;
+    for(let r=0;r<SIZE;r++){
+      for(let c=0;c<SIZE;c++){
+        if(bd[r][c]===BLACK) b++;
+        else if(bd[r][c]===WHITE) w++;
+      }
+    }
+    return {b,w};
+  }
+  function count(){ return countOn(board); }
+
+  // ===== End modal =====
+  function showEnd(text){
+    overlayEnd.classList.add('show');
+    endTitle.textContent = "ゲーム終了";
+    endDesc.textContent = text;
+  }
+  function hideEnd(){
+    overlayEnd.classList.remove('show');
+  }
+
+  function endGame(text, who=null){
+    if(gameEnded) return;
+    gameEnded = true;
+    stopTimer();
+    cancelCPU();
+    statusEl.textContent = "終了";
+    showEnd(text);
+    if(who==="win") SFX.win();
+    else if(who==="lose") SFX.lose();
+    else SFX.end();
+  }
+
+  function checkGameEnd(){
+    const mB = validMoves(BLACK).size;
+    const mW = validMoves(WHITE).size;
+    if(mB===0 && mW===0){
+      const {b,w} = count();
+      const diff = Math.abs(b-w);
+      const msg =
+        (b>w) ? `黒の勝ち！＋${diff}（黒 ${b} / 白 ${w}）` :
+        (w>b) ? `白の勝ち！＋${diff}（黒 ${b} / 白 ${w}）` :
+                `引き分け！（黒 ${b} / 白 ${w}）`;
+      endGame(msg);
+      return true;
+    }
+    return false;
+  }
+
+  // ===== Timer (時間切れ負け) =====
+  function stopTimer(){
+    if(timerId) clearInterval(timerId);
+    timerId = 0;
+  }
+  function renderTimer(){
+    timerSec.textContent = remaining.toFixed(1);
+    const ratio = clamp01(remaining / timeLimit);
+    timerBar.querySelector('i').style.transform = `scaleX(${ratio})`;
+
+    if(remaining <= 5){
+      timerBar.classList.add('warn');
+      timerHint.textContent = "⚠️ 残りわずか！";
+      timerHint.style.color = cssVar('--warn', '#ffd54a');
+    }else{
+      timerBar.classList.remove('warn');
+      timerHint.textContent = "残り5秒で警告音";
+      timerHint.style.color = cssVar('--muted', 'rgba(243,246,255,.65)');
+    }
+  }
+  function startTimer(){
+    stopTimer();
+    turnStart = performance.now();
+    remaining = timeLimit;
+    lastBeepInt = 999;
+    renderTimer();
+
+    timerId = setInterval(() => {
+      const elapsed = (performance.now() - turnStart) / 1000;
+      remaining = Math.max(0, timeLimit - elapsed);
+      renderTimer();
+
+      const secInt = Math.ceil(remaining);
+      if(secInt <= 5 && secInt !== lastBeepInt && remaining > 0){
+        lastBeepInt = secInt;
+        SFX.tick();
+      }
+
+      if(remaining <= 0){
+        const loserName = (turn===BLACK) ? (blackName.value.trim() || "黒") : (whiteName.value.trim() || "白");
+        endGame(`⏱️ 時間切れ！「${loserName}」の負け（${timeLimit|0}秒超過）`, "lose");
+      }
+    }, 100);
+  }
+
+  // ===== Animation =====
+  function startAnim(placed, flips){
+    anim = {
+      start: performance.now(),
+      dur: ANIM_DUR,
+      placed,
+      flips: flips.map(([r,c]) => ({ r,c, from: opp(placed.p), to: placed.p }))
+    };
+    if(rafId) cancelAnimationFrame(rafId);
+
+    const tick = () => {
+      draw();
+      if(!anim) return;
+      const t = (performance.now() - anim.start) / anim.dur;
+      if(t >= 1){
+        anim = null;
+        draw();
+        return;
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function applyMove(r,c,p,flips){
+    startAnim({r,c,p}, flips);
+    board[r][c] = p;
+    for(const [rr,cc] of flips) board[rr][cc] = p;
+    lastMove = {r,c,p};
+  }
+
+  // ===== Drawing =====
+  function drawDisk(cx,cy,rad,color,opts={}){
+    const {scaleY=1, glow=0, outline=null} = opts;
+
+    ctx.save();
+    ctx.translate(cx,cy);
+    ctx.scale(1, scaleY);
+    ctx.translate(-cx,-cy);
+
+    ctx.beginPath();
+    ctx.fillStyle = 'rgba(0,0,0,.28)';
+    ctx.arc(cx+2, cy+4, rad, 0, Math.PI*2);
+    ctx.fill();
+
+    if(glow>0){
+      ctx.beginPath();
+      ctx.fillStyle = glow===1 ? 'rgba(139,211,255,.25)' : 'rgba(255,213,74,.20)';
+      ctx.arc(cx, cy, rad*1.15, 0, Math.PI*2);
+      ctx.fill();
+    }
+
+    ctx.beginPath();
+    ctx.fillStyle = color;
+    ctx.arc(cx, cy, rad, 0, Math.PI*2);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.fillStyle = (color === cssVar('--black', '#0b0c10')) ? 'rgba(255,255,255,.08)' : 'rgba(255,255,255,.25)';
+    ctx.arc(cx-rad*0.18, cy-rad*0.22, rad*0.42, 0, Math.PI*2);
+    ctx.fill();
+
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = outline ?? ((color === cssVar('--black', '#0b0c10')) ? 'rgba(255,255,255,.18)' : 'rgba(0,0,0,.18)');
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function draw(){
+    const W = cv.width, H = cv.height;
+    const cell = W / SIZE;
+
+    ctx.clearRect(0,0,W,H);
+    ctx.fillStyle = cssVar('--board', '#1e8f3a');
+    ctx.fillRect(0,0,W,H);
+
+    ctx.strokeStyle = cssVar('--line', '#0b2a12');
+    ctx.lineWidth = Math.max(2, W/260);
+    for(let i=0;i<=SIZE;i++){
+      const p = i*cell;
+      ctx.beginPath(); ctx.moveTo(p,0); ctx.lineTo(p,H); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0,p); ctx.lineTo(W,p); ctx.stroke();
+    }
+
+    if(!gameEnded && showHint){
+      const moves = validMoves(turn);
+      ctx.fillStyle = cssVar('--hint', '#ffd54a');
+      for(const key of moves.keys()){
+        const [r,c] = key.split(',').map(Number);
+        const cx = c*cell + cell/2;
+        const cy = r*cell + cell/2;
+        ctx.beginPath();
+        ctx.arc(cx,cy, Math.max(6, cell*0.10), 0, Math.PI*2);
+        ctx.fill();
+      }
+    }
+
+    let aPlaced = null;
+    const aFlip = new Map();
+    let aT = 1;
+    if(anim){
+      aT = clamp01((performance.now() - anim.start) / anim.dur);
+      aPlaced = anim.placed;
+      for(const f of anim.flips) aFlip.set(f.r + ',' + f.c, f);
+    }
+
+    const blackCol = cssVar('--black', '#0b0c10');
+    const whiteCol = cssVar('--white', '#f7f7fb');
+
+    for(let r=0;r<SIZE;r++){
+      for(let c=0;c<SIZE;c++){
+        const key = r+','+c;
+        const v = board[r][c];
+        if(v===EMPTY) continue;
+
+        const cx = c*cell + cell/2;
+        const cy = r*cell + cell/2;
+        let rad = cell*0.38;
+        let color = (v===BLACK) ? blackCol : whiteCol;
+
+        if(aPlaced && aPlaced.r===r && aPlaced.c===c){
+          const t = easeOutCubic(aT);
+          rad *= (0.80 + 0.25*t);
+          drawDisk(cx,cy,rad,color,{glow:1, scaleY:1});
+          continue;
+        }
+
+        if(aFlip.has(key)){
+          const t = aT;
+          const scaleY = Math.max(0.10, Math.abs(Math.cos(Math.PI * t)));
+          const {to,from} = aFlip.get(key);
+          const colFrom = (from===BLACK) ? blackCol : whiteCol;
+          const colTo   = (to===BLACK) ? blackCol : whiteCol;
+          const useCol = (t < 0.5) ? colFrom : colTo;
+          drawDisk(cx,cy,rad,useCol,{scaleY, glow:0});
+          continue;
+        }
+
+        drawDisk(cx,cy,rad,color,{glow:0});
+      }
+    }
+
+    // last move ring
+    if(lastMove){
+      const {r,c} = lastMove;
+      const cx = c*cell + cell/2;
+      const cy = r*cell + cell/2;
+      ctx.beginPath();
+      ctx.strokeStyle = 'rgba(255,213,74,.55)';
+      ctx.lineWidth = Math.max(2, cell*0.06);
+      ctx.arc(cx, cy, cell*0.44, 0, Math.PI*2);
+      ctx.stroke();
+    }
+
+    const {b,w} = count();
+    blackCnt.textContent = b;
+    whiteCnt.textContent = w;
+
+    const tName = (turn===BLACK) ? (blackName.value.trim() || "黒") : (whiteName.value.trim() || "白");
+    turnText.textContent = (turn===BLACK ? '黒' : '白') + `：${tName}`;
+    turnDot.style.background = (turn===BLACK) ? blackCol : whiteCol;
+
+    pBlack.classList.toggle('isTurn', !gameEnded && turn===BLACK);
+    pWhite.classList.toggle('isTurn', !gameEnded && turn===WHITE);
+
+    if(!gameEnded){
+      const mv = validMoves(turn).size;
+      const cpuTag = (isCpuEnabled() && isCpuTurn()) ? "（CPU考え中…）" : "";
+      statusEl.textContent = mv ? `プレイ中${cpuTag}（置ける手：${mv}）` : '置ける手なし → 自動パス';
+    }
+  }
+
+  // ===== Input =====
+  function getBoardCellFromPointer(evt){
+    const rect = cv.getBoundingClientRect();
+    const x = (evt.clientX - rect.left) * (cv.width / rect.width);
+    const y = (evt.clientY - rect.top)  * (cv.height / rect.height);
+    const cell = cv.width / SIZE;
+    return { c: Math.floor(x / cell), r: Math.floor(y / cell) };
+  }
+
+  function handlePointer(evt){
+    if(gameEnded) return;
+    if(overlayLogin.classList.contains('show')) return; // ログイン画面中は操作不可
+    if(anim) return;                                   // アニメ中ロック
+    if(isCpuEnabled() && isCpuTurn()) return;           // CPU手番ロック
+
+    evt.preventDefault();
+    ensureAudio(); // 最初の操作で音を有効化
+
+    const {r,c} = getBoardCellFromPointer(evt);
+    const moves = validMoves(turn);
+    const key = r+','+c;
+    if(!moves.has(key)) return;
+
+    doMove(r,c,turn,moves.get(key));
+  }
+
+  // ===== Turn flow =====
+  function cancelCPU(){
+    if(cpuTimeoutId) clearTimeout(cpuTimeoutId);
+    cpuTimeoutId = 0;
+  }
+
+  function beginTurn(){
+    if(gameEnded) return;
+    cancelCPU();
+    if(checkGameEnd()) return;
+
+    draw();
+
+    const mv = validMoves(turn);
+    if(mv.size === 0){
+      const mvOpp = validMoves(opp(turn));
+      if(mvOpp.size === 0){ checkGameEnd(); return; }
+      SFX.pass();
+      statusEl.textContent = "置ける手なし → 自動パス";
+      turn = opp(turn);
+      startTimer();
+      draw();
+      setTimeout(beginTurn, 120);
+      return;
+    }
+
+    startTimer();
+
+    if(isCpuEnabled() && isCpuTurn()){
+      cpuTimeoutId = setTimeout(() => {
+        if(gameEnded || anim) return;
+        cpuMakeMove();
+      }, CPU_DELAY_MS);
+    }
+  }
+
+  function doMove(r,c,p,flips){
+    if(gameEnded) return;
+    stopTimer();
+
+    applyMove(r,c,p,flips);
+
+    SFX.place();
+    if(flips.length){
+      const n = Math.min(6, Math.ceil(flips.length/3));
+      for(let i=0;i<n;i++) setTimeout(() => SFX.flip(), 35*i);
+    }
+
+    draw();
+
+    setTimeout(() => {
+      if(gameEnded) return;
+      turn = opp(turn);
+      draw();
+      beginTurn();
+    }, ANIM_DUR + 30);
+  }
+
+  // ===== CPU (easy/normal/hard) =====
+  function cloneBoard(bd){ return bd.map(row => row.slice()); }
+  function applyMoveOn(bd, r,c,p, flips){
+    bd[r][c] = p;
+    for(const [rr,cc] of flips) bd[rr][cc] = p;
+  }
+
+  // Normal heuristic (角優先 + 反角回避 + モビリティ)
+  function scoreMoveNormal(bd, r,c, flips, p){
+    let score = flips.length * 10;
+
+    const key = r + "," + c;
+    const corners = new Set(["0,0","0,7","7,0","7,7"]);
+    if(corners.has(key)) score += 1000;
+
+    const isEdge = (r===0 || r===7 || c===0 || c===7);
+    if(isEdge) score += 30;
+
+    const bad = new Set([
+      "0,1","1,0","1,1",
+      "0,6","1,7","1,6",
+      "6,0","7,1","6,1",
+      "6,7","7,6","6,6"
+    ]);
+    if(bad.has(key)) score -= 120;
+
+    const bd2 = cloneBoard(bd);
+    applyMoveOn(bd2, r,c,p, flips);
+    const oppMoves = validMovesOn(bd2, opp(p)).size;
+    score -= oppMoves * 3;
+
+    return score;
+  }
+
+  function cpuChooseEasy(moves){
+    // やさしい：ランダム（少しだけ返す数を優遇）
+    const arr = [];
+    for(const [key, flips] of moves.entries()){
+      const [r,c] = key.split(',').map(Number);
+      const weight = 1 + Math.min(6, flips.length);
+      arr.push({r,c,flips,weight});
+    }
+    let sum = arr.reduce((s,x)=>s+x.weight,0);
+    let t = Math.random()*sum;
+    for(const x of arr){
+      t -= x.weight;
+      if(t<=0) return x;
+    }
+    return arr[0];
+  }
+
+  function cpuChooseNormal(bd, moves, p){
+    let bestScore = -1e18;
+    const cand = [];
+    for(const [key, flips] of moves.entries()){
+      const [r,c] = key.split(',').map(Number);
+      const sc = scoreMoveNormal(bd, r,c,flips,p);
+      if(sc > bestScore){
+        bestScore = sc;
+        cand.length = 0;
+        cand.push({r,c,flips,sc});
+      }else if(sc === bestScore){
+        cand.push({r,c,flips,sc});
+      }
+    }
+    return cand[Math.floor(Math.random()*cand.length)];
+  }
+
+  // Hard: ミニマックス（浅い読み + 時間制限付き）
+  const POS_W = [
+    [120,-20, 20,  5,  5, 20,-20,120],
+    [-20,-40, -5, -5, -5, -5,-40,-20],
+    [ 20, -5, 15,  3,  3, 15, -5, 20],
+    [  5, -5,  3,  3,  3,  3, -5,  5],
+    [  5, -5,  3,  3,  3,  3, -5,  5],
+    [ 20, -5, 15,  3,  3, 15, -5, 20],
+    [-20,-40, -5, -5, -5, -5,-40,-20],
+    [120,-20, 20,  5,  5, 20,-20,120],
+  ];
+
+  function evalBoard(bd, me){
+    const {b,w} = countOn(bd);
+    const diff = (me===BLACK) ? (b-w) : (w-b);
+
+    let pos = 0;
+    for(let r=0;r<SIZE;r++){
+      for(let c=0;c<SIZE;c++){
+        if(bd[r][c]===EMPTY) continue;
+        const s = POS_W[r][c];
+        pos += (bd[r][c]===me) ? s : -s;
+      }
+    }
+
+    const myMoves = validMovesOn(bd, me).size;
+    const opMoves = validMovesOn(bd, opp(me)).size;
+    const mobility = (myMoves - opMoves) * 8;
+
+    const empties = 64 - (b+w);
+    const phase = (empties < 16) ? 3 : (empties < 32) ? 2 : 1;
+
+    return pos*1.2 + mobility + diff * (phase===3 ? 12 : phase===2 ? 6 : 2);
+  }
+
+  function genMovesList(bd, p){
+    const m = validMovesOn(bd, p);
+    const arr = [];
+    for(const [key, flips] of m.entries()){
+      const [r,c] = key.split(',').map(Number);
+      arr.push({r,c,flips});
+    }
+    return arr;
+  }
+
+  function makeBoardAfter(bd, move, p){
+    const nb = cloneBoard(bd);
+    applyMoveOn(nb, move.r, move.c, p, move.flips);
+    return nb;
+  }
+
+  function chooseHard(bd, p, timeBudgetMs=90){
+    const t0 = performance.now();
+    let bestMove = null;
+    function timeUp(){ return (performance.now() - t0) > timeBudgetMs; }
+
+    function alphabeta(nodeBd, depth, alpha, beta, player, me){
+      if(timeUp()) return evalBoard(nodeBd, me);
+      const moves = genMovesList(nodeBd, player);
+
+      if(depth === 0 || moves.length === 0){
+        return evalBoard(nodeBd, me);
+      }
+
+      if(player === me){
+        let v = -1e18;
+        for(const mv of moves){
+          const nb = makeBoardAfter(nodeBd, mv, player);
+          v = Math.max(v, alphabeta(nb, depth-1, alpha, beta, opp(player), me));
+          alpha = Math.max(alpha, v);
+          if(beta <= alpha) break;
+          if(timeUp()) break;
+        }
+        return v;
+      }else{
+        let v = 1e18;
+        for(const mv of moves){
+          const nb = makeBoardAfter(nodeBd, mv, player);
+          v = Math.min(v, alphabeta(nb, depth-1, alpha, beta, opp(player), me));
+          beta = Math.min(beta, v);
+          if(beta <= alpha) break;
+          if(timeUp()) break;
+        }
+        return v;
+      }
+    }
+
+    const rootMoves = genMovesList(bd, p);
+    if(rootMoves.length === 0) return null;
+
+    let bestVal = -1e18;
+    for(const mv of rootMoves){
+      if(timeUp()) break;
+      const nb = makeBoardAfter(bd, mv, p);
+      const v = alphabeta(nb, 2, -1e18, 1e18, opp(p), p);
+      if(v > bestVal){
+        bestVal = v;
+        bestMove = mv;
+      }
+    }
+
+    if(!bestMove){
+      const movesMap = validMovesOn(bd, p);
+      bestMove = cpuChooseNormal(bd, movesMap, p);
+    }
+    return bestMove;
+  }
+
+  function cpuMakeMove(){
+    if(gameEnded) return;
+    if(!(isCpuEnabled() && isCpuTurn())) return;
+
+    const moves = validMoves(turn);
+    if(moves.size === 0) return;
+
+    let pick = null;
+    if(cpuLevel === 0){
+      pick = cpuChooseEasy(moves);
+    }else if(cpuLevel === 1){
+      pick = cpuChooseNormal(board, moves, turn);
+    }else{
+      pick = chooseHard(board, turn, 95) || cpuChooseNormal(board, moves, turn);
+    }
+    if(!pick) return;
+
+    doMove(pick.r, pick.c, turn, pick.flips);
+  }
+
+  // ===== Resize canvas =====
+  function resizeCanvas(){
+    const wrap = cv.parentElement;
+    if(!wrap) return;
+
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const rect = wrap.getBoundingClientRect();
+    const cssSize = Math.floor(Math.min(rect.width, rect.height));
+    if(cssSize <= 0) return;
+
+    const pxSize = Math.floor(cssSize * dpr);
+    cv.style.width  = cssSize + "px";
+    cv.style.height = cssSize + "px";
+    if(cv.width !== pxSize || cv.height !== pxSize){
+      cv.width = pxSize;
+      cv.height = pxSize;
+    }
+  }
+
+  async function toggleFullscreen(){
+    try{
+      if(!document.fullscreenElement) await document.documentElement.requestFullscreen();
+      else await document.exitFullscreen();
+    }catch(e){}
+  }
+
+  // ===== Init / Login =====
+  function stopAll(){
+    stopTimer();
+    cancelCPU();
+    anim = null;
+  }
+
+  function init(){
+    board = Array.from({length: SIZE}, () => Array(SIZE).fill(EMPTY));
+    board[3][3]=WHITE; board[4][4]=WHITE;
+    board[3][4]=BLACK; board[4][3]=BLACK;
+
+    turn = firstSide;
+    gameEnded = false;
+    anim = null;
+    lastMove = null;
+
+    statusEl.textContent = 'プレイ中';
+    hideEnd();
+    updatePlayerLabels();
+
+    // UI sync
+    syncCpuButton();
+    syncDiffButton();
+    syncTimeButton();
+    syncRoles();
+
+    resizeCanvas();
+    draw();
+
+    stopTimer();
+    cancelCPU();
+    beginTurn();
+  }
+
+  function openLogin(){
+    stopAll();
+    overlayLogin.classList.add('show');
+    // 現在値をログインフォームへ同期
+    loginBlack.value = blackName.value;
+    loginWhite.value = whiteName.value;
+    loginCpuSide.value = cpuSideMode;
+    loginDiff.value = String(cpuLevel);
+    loginSfx.value = sfxOn ? "on" : "off";
+    loginTime.value = String(timeLimit|0);
+    loginFirst.value = (firstSide===BLACK) ? "black" : "white";
+    statusEl.textContent = "スタート画面で設定してください";
+  }
+
+  function closeLogin(){
+    overlayLogin.classList.remove('show');
+  }
+
+  function applyLoginSettings(){
+    // 名前
+    blackName.value = loginBlack.value.trim() || "黒プレイヤー";
+    whiteName.value = loginWhite.value.trim() || "白プレイヤー";
+    updatePlayerLabels();
+
+    // CPU担当
+    cpuSideMode = loginCpuSide.value; // off/white/black
+
+    // CPU強さ
+    cpuLevel = Number(loginDiff.value);
+    syncDiffButton();
+
+    // 効果音
+    sfxOn = (loginSfx.value === "on");
+    sfxBtn.textContent = `効果音：${sfxOn ? "ON" : "OFF"}`;
+    sfxBtn.classList.toggle('toggleOn', sfxOn);
+
+    // 時間制限
+    timeLimit = Number(loginTime.value) || 20;
+    syncTimeButton();
+
+    // 先手
+    firstSide = (loginFirst.value === "white") ? WHITE : BLACK;
+
+    // UI反映
+    syncCpuButton();
+    syncRoles();
+  }
+
+  function swapBlackWhiteSettings(){
+    // 名前入替
+    const bn = blackName.value;
+    blackName.value = whiteName.value;
+    whiteName.value = bn;
+
+    // CPU担当入替（offはそのまま）
+    if(cpuSideMode === "black") cpuSideMode = "white";
+    else if(cpuSideMode === "white") cpuSideMode = "black";
+
+    // 先手入替
+    firstSide = (firstSide===BLACK) ? WHITE : BLACK;
+
+    updatePlayerLabels();
+    syncCpuButton();
+    syncRoles();
+  }
+
+  // ===== Events =====
+  cv.addEventListener('pointerdown', handlePointer, {passive:false});
+  window.addEventListener('resize', () => { resizeCanvas(); draw(); });
+  window.addEventListener('orientationchange', () => { setTimeout(()=>{ resizeCanvas(); draw(); }, 50); });
+
+  resetBtn.addEventListener('click', init);
+
+  hintBtn.addEventListener('click', () => {
+    showHint = !showHint;
+    hintBtn.textContent = `ヒント：${showHint ? 'ON' : 'OFF'}`;
+    hintBtn.classList.toggle('toggleOn', showHint);
+    draw();
+  });
+
+  // CPUボタン：OFF → 白 → 黒 → OFF を循環（見た目も色で分かる）
+  cpuBtn.addEventListener('click', () => {
+    cpuSideMode = (cpuSideMode === "off") ? "white" : (cpuSideMode === "white") ? "black" : "off";
+    syncCpuButton();
+    syncRoles();
+    if(!gameEnded) { cancelCPU(); beginTurn(); }
+  });
+
+  // CPU強さ：ボタンで切替（やさしい→ふつう→つよい）
+  diffBtn.addEventListener('click', () => {
+    cpuLevel = (cpuLevel + 1) % 3;
+    syncDiffButton();
+    if(!gameEnded) { cancelCPU(); beginTurn(); }
+  });
+
+  // 時間制限：20→30→60→20
+  timeBtn.addEventListener('click', () => {
+    const cur = timeLimit|0;
+    timeLimit = (cur===20) ? 30 : (cur===30) ? 60 : 20;
+    syncTimeButton();
+    // 公平性のため、今の手番の残り時間はそのまま・次のstartTimerから反映
+  });
+
+  // 白黒入替：混乱防止で「入替→即リセット」
+  swapBtn.addEventListener('click', () => {
+    swapBlackWhiteSettings();
+    init();
+  });
+
+  sfxBtn.addEventListener('click', () => {
+    sfxOn = !sfxOn;
+    sfxBtn.textContent = `効果音：${sfxOn ? "ON" : "OFF"}`;
+    sfxBtn.classList.toggle('toggleOn', sfxOn);
+    if(sfxOn){ ensureAudio(); SFX.place(); }
+  });
+
+  loginBtn.addEventListener('click', openLogin);
+  fsBtn.addEventListener('click', toggleFullscreen);
+
+  blackName.addEventListener('input', () => { updatePlayerLabels(); draw(); });
+  whiteName.addEventListener('input', () => { updatePlayerLabels(); draw(); });
+
+  againBtn.addEventListener('click', init);
+  closeBtn.addEventListener('click', hideEnd);
+  overlayEnd.addEventListener('click', (e) => { if(e.target === overlayEnd) hideEnd(); });
+
+  startBtn.addEventListener('click', () => {
+    ensureAudio();
+    applyLoginSettings();
+    closeLogin();
+    init();
+  });
+
+  startFsBtn.addEventListener('click', async () => {
+    ensureAudio();
+    applyLoginSettings();
+    closeLogin();
+    await toggleFullscreen();
+    init();
+  });
+
+  // ログイン画面の白黒入替（入力欄＋CPU担当＋先手）
+  swapLoginBtn.addEventListener('click', () => {
+    const b = loginBlack.value;
+    loginBlack.value = loginWhite.value;
+    loginWhite.value = b;
+
+    if(loginCpuSide.value === "black") loginCpuSide.value = "white";
+    else if(loginCpuSide.value === "white") loginCpuSide.value = "black";
+
+    loginFirst.value = (loginFirst.value === "black") ? "white" : "black";
+  });
+
+  // 初期表示：ログイン画面
+  function boot(){
+    syncDiffButton();
+    syncCpuButton();
+    syncTimeButton();
+    syncRoles();
+    resizeCanvas();
+    // 盤は描いとく（初期ボードを仮で用意）
+    board = Array.from({length: SIZE}, () => Array(SIZE).fill(EMPTY));
+    board[3][3]=WHITE; board[4][4]=WHITE;
+    board[3][4]=BLACK; board[4][3]=BLACK;
+    turn = firstSide;
+    gameEnded = true; // ログイン前は操作不可
+    draw();
+    openLogin();
+  } 
+boot();
+})();
+</script>
+</body>
+</html>
